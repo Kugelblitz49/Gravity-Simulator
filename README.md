@@ -1,5 +1,5 @@
 # Gravity-Simulator
-Gravity simulator written in C++ with OpenGL and GLM
+Gravity simulator written in C++ with OpenGL and GLM. Briefly, gravity is evolved using the first Post-Newtonian approximation of the Einstein-Infeld-Hoffmann equations of motion. Light distortion is implemented using a form of raytracer in which the rays are integrated through the Schwarzchild geodesic. These approximations of numerical relativity are made such that the program can run in-time.
 # Project Setup and Body Configuration
 
 This project uses a `Sphere` struct to represent celestial bodies such as planets, stars, and black holes.
