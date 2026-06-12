@@ -1,2 +1,68 @@
 # Gravity-Simulator
 Gravity simulator written in C++ with OpenGL and GLM
+# Project Setup and Body Configuration
+
+This project uses a `Sphere` struct to represent celestial bodies such as planets, stars, and black holes.
+
+## Sphere Struct
+
+```cpp
+struct Sphere {
+    glm::dvec3 position;
+    glm::dvec3 velocity;
+    glm::dvec3 acceleration;
+
+    float radius;
+    glm::vec3 color;
+    double mass;
+
+    Mesh* mesh;
+
+    glm::dvec3 old_acc = glm::dvec3(0.0, 0.0, 0.0);
+    glm::dvec3 old_velocity = glm::dvec3(0.0);
+
+    bool black_hole = false;
+    bool sun = false;
+};
+```
+
+## Adding More Bodies
+
+To add a new body, create a `Sphere` instance and add it to the `Spheres` vector.
+
+Example: adding Neptune.
+
+```cpp
+Sphere neptune = Sphere{
+    glm::dvec3(1.0, 1.0, 1.0),          // position
+    glm::dvec3(0.0),                    // velocity
+    glm::dvec3(0.0),                    // acceleration
+    0.100f,                             // radius
+    glm::vec3(0.20f, 0.35f, 0.90f),     // color
+    5.151e-5,                           // mass
+    &sphereMesh                         // mesh
+};
+
+std::vector<Sphere*> Spheres;
+Spheres.push_back(&neptune);
+```
+
+## Black Holes
+
+To enable black holes, `blackHoleToggle` must be set to `true`.
+
+By default, black holes are set to **100,000 solar masses**.
+
+To visually change the appearance of black holes, modify the fragment shader.
+
+## Dependencies
+
+The project requires:
+
+* GLM
+* OpenGL
+* GLFW 3.3 Core
+* glad
+
+  * Download from: https://glad.dav1d.de/
+* g++ 64-bit
