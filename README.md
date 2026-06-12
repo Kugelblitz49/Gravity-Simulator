@@ -55,6 +55,12 @@ By default, black holes are set to **100,000 solar masses**.
 
 To visually change the appearance of black holes, modify the fragment shader.
 
+## Controls
+You can move around using WASD, shift, and space (similar to Minecraft)
+G Toggles a rubber sheet grid
+O Pauses the physics and mouse movement of the simulation
+ESC Exits the simulation
+
 ## Dependencies
 
 The project requires:
@@ -63,6 +69,8 @@ The project requires:
 * OpenGL
 * GLFW 3.3 Core
 * glad
+
+
 
   * Download from: https://glad.dav1d.de/
 * g++ 64-bit
