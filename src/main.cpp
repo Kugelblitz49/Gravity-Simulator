@@ -125,8 +125,8 @@ uniform vec3 uCameraPos;
 
 uniform vec3 uBlackHolePos;
 uniform float uBlackHoleRadius;
-// 1.0 = use uBlackHoleRadius as the Schwarzschild radius in the geodesic equation.
-// Values above 1.0 exaggerate curvature and are no longer physically scaled.
+// 1.0 = use uBlackHoleRadius as the Schwarzschild radius in the geodesic equation
+// Values above 1.0 exaggerate curvature and are no longer physically scaled
 uniform float uLensingStrength;
 
 uniform vec3 uLightPos;
@@ -141,13 +141,9 @@ uniform vec4 uObjectColorType[MAX_LENSED_OBJECTS]; // rgb = color, a = type: 0 p
 const float PI = 3.14159265359;
 const float FAR_TRACE_DISTANCE = 2000.0;
 
-// Real-time Schwarzschild geodesic settings.
 // The ray is reduced to its orbital plane and the null geodesic equation
 //     U'' + U = 1.5 U^2, where U = Rs / r
-// is integrated in phi using RK4. This is much closer to Schwarzschild lensing
-// than the old force-field ray marcher, but it is still a finite-step real-time
-// shader and not an offline high-precision GR renderer.
-const int GEODESIC_STEPS = 2400;
+const int GEODESIC_STEPS = 16000; // change for performance if needed, most get culled regardless
 const float MIN_DPHI = 0.001;
 const float MAX_DPHI = 0.004;
 const float LENSING_WINDOW_RS = 800.0;
@@ -171,8 +167,6 @@ vec3 starField(vec3 dir)
 
     for (int layer = 0; layer < 3; ++layer)
     {
-        // Lower density + larger stars than the original shader.
-        // This reduces shimmer/flicker while moving the camera.
         float gridSize = layer == 0 ? 90.0 : (layer == 1 ? 160.0 : 260.0);
         float threshold = layer == 0 ? 0.975 : (layer == 1 ? 0.985 : 0.992);
 
@@ -192,7 +186,6 @@ vec3 starField(vec3 dir)
         color += vec3(1.0) * star * brightness;
     }
 
-    // A continuous band gives the lensing something obvious to distort.
     float band = exp(-pow(abs(dir.y) * 4.0, 2.0));
     color += vec3(0.035, 0.055, 0.11) * band;
 
@@ -274,7 +267,6 @@ vec3 shadePlanetObject(vec3 hitPoint, vec3 rayDir, vec3 center, vec3 baseColor)
     float diffuse = max(dot(n, lightDir), 0.0);
     float ambient = 0.12;
 
-    // Tiny rim term so lensed planets stay readable against the black sky.
     float rim = pow(1.0 - max(dot(n, -rayDir), 0.0), 2.0) * 0.12;
 
     return baseColor * (ambient + diffuse * 0.95 + rim);
@@ -377,7 +369,7 @@ vec3 geodesicTangentDirection(float phi, float U, float Q, vec3 eR0, vec3 ePhi0)
     vec3 ePhi;
     geodesicBasisAt(phi, eR0, ePhi0, eR, ePhi);
 
-    // Since U = Rs/r, dr/dphi divided by r is -U'/U = -Q/U.
+    // Since U = Rs/r, dr/dphi divided by r is -U'/U = -Q/U
     return normalize((-Q / max(U, 0.000001)) * eR + ePhi);
 }
 
@@ -400,9 +392,7 @@ vec3 traceSchwarzschildGeodesic(vec3 origin, vec3 dir)
         return vec3(0.0);
     }
 
-    // Cheap flat-space closest-approach test. Far from the black hole the
-    // Schwarzschild deflection is visually negligible, so skip the expensive
-    // geodesic integration outside a generous angular window.
+    // Treating rays far away as being in flat space to skip integration
     vec3 toBH = uBlackHolePos - origin;
     float tClosest = dot(toBH, dir);
     vec3 closestFlatPoint = origin + dir * max(tClosest, 0.0);
@@ -497,8 +487,7 @@ vec3 traceSchwarzschildGeodesic(vec3 origin, vec3 dir)
             }
         }
 
-        // Escaped far from the black hole while moving outward.
-        // At that point the tangent gives the direction to sample the distant sky.
+        // Escaped far from the black hole while moving outward
         if (r > FAR_TRACE_DISTANCE && Q < 0.0)
         {
             return starField(currentDir);
@@ -508,7 +497,6 @@ vec3 traceSchwarzschildGeodesic(vec3 origin, vec3 dir)
         previousDir = currentDir;
     }
 
-    // If the fixed iteration budget runs out, use the final tangent direction.
     return starField(previousDir);
 }
 
@@ -566,7 +554,7 @@ struct LineMesh {
 };
 
 struct Sphere {
-    glm::dvec3 position; //float
+    glm::dvec3 position; //double
     glm::dvec3 velocity; //double
     glm::dvec3 acceleration; //double
     float radius;
@@ -663,12 +651,16 @@ std::vector<float> createSphereVertices(int sectors, int stacks) {
 }
 int escape = 0;
 int display_grid = 0;
+int boost = 0;
 bool gWasPressed = false;
 bool oWasPressed = false;
+bool bWasPressed = false;
 void processInput(GLFWwindow *window) {
     const float cameraSpeed = static_cast<float>(2.5f * deltaTime);
+
     if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
         glfwSetWindowShouldClose(window, true);
+
     bool gIsPressed = glfwGetKey(window, GLFW_KEY_G) == GLFW_PRESS;
     if (gIsPressed && !gWasPressed)
         display_grid ^= 1;
@@ -679,18 +671,23 @@ void processInput(GLFWwindow *window) {
         escape ^= 1;
     oWasPressed = oIsPressed;
 
+    bool bIsPressed = glfwGetKey(window, GLFW_KEY_B) == GLFW_PRESS;
+    if (bIsPressed && !bWasPressed)
+        boost ^= 1;
+    bWasPressed = bIsPressed;
+    
     if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
-        cameraPos += cameraSpeed * cameraFront;
+        cameraPos += (cameraSpeed + 4*cameraSpeed*boost) * cameraFront;
     if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
-        cameraPos -= cameraSpeed * cameraFront;
+        cameraPos -= (cameraSpeed + 4*cameraSpeed*boost) * cameraFront;
     if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
-        cameraPos -= glm::normalize(glm::cross(cameraFront, cameraUp)) * cameraSpeed;
+        cameraPos -= glm::normalize(glm::cross(cameraFront, cameraUp)) * (cameraSpeed + 4*cameraSpeed*boost);
     if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
-        cameraPos += glm::normalize(glm::cross(cameraFront, cameraUp)) * cameraSpeed;
+        cameraPos += glm::normalize(glm::cross(cameraFront, cameraUp)) * (cameraSpeed + 4*cameraSpeed*boost);
     if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS)
-        cameraPos.y += cameraSpeed;
+        cameraPos.y += (cameraSpeed + 4*cameraSpeed*boost);
     if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS)
-        cameraPos.y -= cameraSpeed;
+        cameraPos.y -= (cameraSpeed + 4*cameraSpeed*boost);
     }
 
 Sphere* findActiveBlackHole(const std::vector<Sphere*>& spheres) {
@@ -1223,7 +1220,23 @@ int main() {
     // UPDATE WHEN ADDING NEW BODIES !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     */
 
-    Sphere sun     = Sphere{glm::dvec3(130.0, 0.0, 0.0),                 glm::dvec3(0.0, 0.0, 0.0),                    glm::dvec3(0.0), 0.6f, glm::vec3(1.0f, 0.75f, 0.15f), 1.0,       &sphereMesh, glm::dvec3(0.0), false, true}; //0.35
+    /**
+    struct Sphere {
+    glm::dvec3 position; //double
+    glm::dvec3 velocity; //double
+    glm::dvec3 acceleration; //double
+    float radius;
+    glm::vec3 color;
+    double mass;
+    Mesh* mesh;
+    glm::dvec3 old_acc = glm::dvec3(0.0, 0.0, 0.0);
+    bool black_hole = false;
+    bool sun = false;
+    glm::dvec3 old_velocity = glm::dvec3(0.0);
+    };
+    */
+
+    Sphere sun     = Sphere{glm::dvec3(0.0, 0.0, 0.0),                 glm::dvec3(0.0, 0.0, 0.0),                    glm::dvec3(0.0), 0.6f, glm::vec3(1.0f, 0.75f, 0.15f), 1.0,       &sphereMesh, glm::dvec3(0.0), false, true}; //0.35
     //Sphere sun1     = Sphere{glm::dvec3(4.0, 0.0, 0.0),                 glm::dvec3(-0.5, 0.0, 5.05),                    glm::dvec3(0.0), 0.35f, glm::vec3(1.0f, 0.75f, 0.15f), 3.0,       &sphereMesh, glm::dvec3(0.0), false, true};
     Sphere mercury = Sphere{glm::dvec3(0.3130895768, 0.2274728926, 0.0), glm::dvec3(-5.9366722220, 8.1711283142, 0.0), glm::dvec3(0.0), 0.025f, glm::vec3(0.55f, 0.52f, 0.48f), 1.651e-7, &sphereMesh};
     Sphere venus   = Sphere{glm::dvec3(-0.4249687374, 0.5849192869, 0.0), glm::dvec3(-5.9781714244, -4.3433957795, 0.0), glm::dvec3(0.0), 0.040f, glm::vec3(0.90f, 0.65f, 0.35f), 2.447e-6, &sphereMesh};
@@ -1234,40 +1247,65 @@ int main() {
     Sphere uranus  = Sphere{glm::dvec3(-5.9303451390, -18.2517256042, 0.0), glm::dvec3(1.3640723041, -0.4432139587, 0.0), glm::dvec3(0.0), 0.100f, glm::vec3(0.55f, 0.85f, 0.90f), 4.366e-5, &sphereMesh};
     Sphere neptune = Sphere{glm::dvec3(28.5982694450, -9.2921410209, 0.0), glm::dvec3(0.3540752075, 1.0897314372, 0.0), glm::dvec3(0.0), 0.100f, glm::vec3(0.20f, 0.35f, 0.90f), 5.151e-5, &sphereMesh};//5.151e-5
 
-    Sphere blackhole1 = Sphere{glm::dvec3(4.0, 0.0, 0.0),  glm::dvec3(0.0, 0.0, 0.0), glm::dvec3(0.0), 0.1486,
-                            glm::vec3(0.0f, 0.0f, 0.0f), 100000.0, &sphereMesh, glm::dvec3(0.0), true, false}; //m is supposed to be 100k
-    // for blac hole radius scaling in proportion to sun, real sun radius is 0.00465AU so
+    Sphere blackhole1 = Sphere{glm::dvec3(100.0, 0.0, 0.0),  glm::dvec3(80.0, 0.0,0.0), glm::dvec3(0.0), 0.1486,
+                            glm::vec3(0.0f, 0.0f, 0.0f), 100000.0, &sphereMesh, glm::dvec3(0.0), false, false}; //m is supposed to be 100k
+    
+    Sphere huh = Sphere{glm::dvec3(6.0, 0.0, 0.0),  glm::dvec3(0.0, 0.0,0.0), glm::dvec3(0.0), 0.1486,
+                            glm::vec3(0.0f, 0.0f, 0.0f), -100000.0, &sphereMesh, glm::dvec3(0.0), false, false}; 
+
+    Sphere blackhole2 = Sphere{glm::dvec3(100.0, 80.0, 0.0),  glm::dvec3(0.0, 0.0, 0.0), glm::dvec3(0.0), 0.1486,
+                            glm::vec3(0.0f, 0.0f, 0.0f), 100000.0, &sphereMesh, glm::dvec3(0.0), false, false}; //m is supposed to be 100k
+    // for black hole radius scaling in proportion to sun, real sun radius is 0.00465AU so
     // for 100k bh you get 0.0019742/0.00465 = 0.4245 - for the radius, 0.35*0.4245=0.1486
 
     std::vector<Sphere*> Spheres;
 
     Spheres.push_back(&sun);
 
-    //Spheres.push_back(&mercury);
+    Spheres.push_back(&mercury);
     
-    //Spheres.push_back(&venus);
-    //Spheres.push_back(&earth);
-    //Spheres.push_back(&mars);
-    //Spheres.push_back(&jupiter);
-    //Spheres.push_back(&saturn);
-    //Spheres.push_back(&uranus);
-    //Spheres.push_back(&neptune);
+    Spheres.push_back(&venus);
+    Spheres.push_back(&earth);
+    Spheres.push_back(&mars);
+    Spheres.push_back(&jupiter);
+    Spheres.push_back(&saturn);
+    Spheres.push_back(&uranus);
+    Spheres.push_back(&neptune);
+    Spheres.push_back(&blackhole1);
+    Spheres.push_back(&blackhole2);
+    //Spheres.push_back(&huh);
 
-    // Set this to false if you want to run the simulation with no black hole
-    const bool blackHoleToggle = true;
-    if (blackHoleToggle) {
-        Spheres.push_back(&blackhole1);
-    }
 
     // Put the system in the center-of-mass frame
     // This stops the whole solar system drifting away
 
     glm::dvec3 totalMomentum(0.0);
 
+    static int blackhole_count = 0; 
     for (Sphere* s : Spheres)
     {
-        if (!(s->sun) && !(s->black_hole))
-        {
+        double rs = (2.0 * G * s->mass / (C*C)) * (0.6/0.00465047);
+        if ((s->radius <= rs) && (s->mass > 0)) {
+            if (blackhole_count == 0) {
+                std::cout << s->mass << std::endl;
+                s->black_hole = true;
+                s->sun = false;
+                s->color = glm::dvec3(0.0);
+                blackhole_count++;
+            } else {
+                // fragment shader can only handle one blackhole with lensing
+                // other bodies that can be a blackhole are rendered as white
+                s->black_hole = false;
+                s->sun = false;
+                s->color = glm::dvec3(1.0,1.0,1.0);
+            }
+        }
+        if (s->mass < 0) {
+            s->color = glm::dvec3(1.0, 1.0, 1.0);
+            s->black_hole = false;
+            s->sun = false;
+        }
+        if (!(s->sun) && !(s->black_hole)) {
             totalMomentum += s->mass * s->velocity;
         }
     }
