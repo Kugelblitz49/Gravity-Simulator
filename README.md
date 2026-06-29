@@ -49,11 +49,8 @@ Spheres.push_back(&neptune);
 
 ## Black Holes
 
-To enable black holes, `blackHoleToggle` must be set to `true`.
-
-By default, black holes are set to **100,000 solar masses**.
-
-To visually change the appearance of black holes, modify the fragment shader.
+Black holes are created when a body is added where its defined radius is smaller than or equal to its Schwarzchild's radius
+The Schwarzchild radius is calculated based on the defined mass and real radius relative to the sun. More information on this is given in the comments where bodies are added.
 
 ## Controls
 
@@ -62,6 +59,8 @@ You can move around using WASD, shift, and space (similar to Minecraft)
 G Toggles a rubber sheet grid
 
 O Pauses the physics and mouse movement of the simulation
+
+B Increases the observer's movement speed
 
 ESC Exits the simulation
 
