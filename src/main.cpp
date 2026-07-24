@@ -192,41 +192,40 @@ vec3 starField(vec3 dir)
     return color;
 }
 
-bool segmentSphereHit(vec3 a, vec3 b, vec3 center, float radius, out float hitT, out vec3 hitPoint)
+// Returns the first hit on a precomputed segment, or -1.0 when there is no hit.
+// Passing the segment and its squared length avoids rebuilding them for every
+// object during every geodesic step.
+float segmentSphereHitT(
+    vec3 segmentStart,
+    vec3 segment,
+    float segmentLengthSq,
+    vec3 center,
+    float radius)
 {
-    vec3 ab = b - a;
-    vec3 oc = a - center;
+    vec3 oc = segmentStart - center;
 
-    float A = dot(ab, ab);
-    float B = 2.0 * dot(oc, ab);
+    // Algebraically equivalent to the full quadratic, with the common factors
+    // of two removed: discriminant = halfB^2 - A*C.
+    float halfB = dot(oc, segment);
     float C = dot(oc, oc) - radius * radius;
+    float discriminant = halfB * halfB - segmentLengthSq * C;
 
-    float discriminant = B * B - 4.0 * A * C;
-
-    if (discriminant < 0.0 || A < 0.0000001)
+    if (discriminant < 0.0 || segmentLengthSq < 0.0000001)
     {
-        return false;
+        return -1.0;
     }
 
     float sqrtD = sqrt(discriminant);
-    float t0 = (-B - sqrtD) / (2.0 * A);
-    float t1 = (-B + sqrtD) / (2.0 * A);
+    float invA = 1.0 / segmentLengthSq;
 
-    float t = t0;
-
-    if (t < 0.0 || t > 1.0)
+    float t = (-halfB - sqrtD) * invA;
+    if (t >= 0.0 && t <= 1.0)
     {
-        t = t1;
+        return t;
     }
 
-    if (t < 0.0 || t > 1.0)
-    {
-        return false;
-    }
-
-    hitT = t;
-    hitPoint = a + t * ab;
-    return true;
+    t = (-halfB + sqrtD) * invA;
+    return (t >= 0.0 && t <= 1.0) ? t : -1.0;
 }
 
 float fakeSunNoise(vec3 p)
@@ -290,15 +289,18 @@ vec3 traceObjectsOrStars(vec3 origin, vec3 dir)
 {
     dir = normalize(dir);
 
-    vec3 rayEnd = origin + dir * FAR_TRACE_DISTANCE;
+    vec3 raySegment = dir * FAR_TRACE_DISTANCE;
+    float raySegmentLengthSq = dot(raySegment, raySegment);
 
     int closestIndex = -1;
     float closestT = 2.0;
     vec3 closestHit = vec3(0.0);
 
+    int objectCount = min(max(uObjectCount, 0), MAX_LENSED_OBJECTS);
+
     for (int objectIndex = 0; objectIndex < MAX_LENSED_OBJECTS; ++objectIndex)
     {
-        if (objectIndex >= uObjectCount)
+        if (objectIndex >= objectCount)
         {
             break;
         }
@@ -312,17 +314,18 @@ vec3 traceObjectsOrStars(vec3 origin, vec3 dir)
             continue;
         }
 
-        float hitT;
-        vec3 hitPoint;
+        float hitT = segmentSphereHitT(
+            origin,
+            raySegment,
+            raySegmentLengthSq,
+            center,
+            radius);
 
-        if (segmentSphereHit(origin, rayEnd, center, radius, hitT, hitPoint))
+        if (hitT >= 0.0 && hitT < closestT)
         {
-            if (hitT < closestT)
-            {
-                closestT = hitT;
-                closestIndex = objectIndex;
-                closestHit = hitPoint;
-            }
+            closestT = hitT;
+            closestIndex = objectIndex;
+            closestHit = origin + hitT * raySegment;
         }
     }
 
@@ -334,43 +337,46 @@ vec3 traceObjectsOrStars(vec3 origin, vec3 dir)
     return starField(dir);
 }
 
-vec2 schwarzschildDerivative(vec2 y)
+float schwarzschildAcceleration(float U)
 {
-    float U = max(y.x, 0.0);
-    float Q = y.y;
+    U = max(U, 0.0);
 
     // U = Rs/r. Schwarzschild null geodesic:
     //     d2U/dphi2 + U = 3/2 U^2
-    return vec2(Q, 1.5 * U * U - U);
+    return 1.5 * U * U - U;
 }
 
-vec2 rk4SchwarzschildStep(vec2 y, float h)
+void rk4SchwarzschildStep(inout float U, inout float Q, float h)
 {
-    vec2 k1 = schwarzschildDerivative(y);
-    vec2 k2 = schwarzschildDerivative(y + 0.5 * h * k1);
-    vec2 k3 = schwarzschildDerivative(y + 0.5 * h * k2);
-    vec2 k4 = schwarzschildDerivative(y + h * k3);
+    // Scalar form of the same RK4 integration. This avoids constructing and
+    // copying temporary vec2 values in the hottest loop.
+    float halfH = 0.5 * h;
 
-    return y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+    float k1U = Q;
+    float k1Q = schwarzschildAcceleration(U);
+
+    float k2U = Q + halfH * k1Q;
+    float k2Q = schwarzschildAcceleration(U + halfH * k1U);
+
+    float k3U = Q + halfH * k2Q;
+    float k3Q = schwarzschildAcceleration(U + halfH * k2U);
+
+    float k4U = Q + h * k3Q;
+    float k4Q = schwarzschildAcceleration(U + h * k3U);
+
+    float sixthH = h / 6.0;
+    U += sixthH * (k1U + 2.0 * k2U + 2.0 * k3U + k4U);
+    Q += sixthH * (k1Q + 2.0 * k2Q + 2.0 * k3Q + k4Q);
 }
 
 void geodesicBasisAt(float phi, vec3 eR0, vec3 ePhi0, out vec3 eR, out vec3 ePhi)
 {
+    // Evaluated once per step. The original path evaluated this basis twice.
     float c = cos(phi);
     float s = sin(phi);
 
     eR = c * eR0 + s * ePhi0;
     ePhi = -s * eR0 + c * ePhi0;
-}
-
-vec3 geodesicTangentDirection(float phi, float U, float Q, vec3 eR0, vec3 ePhi0)
-{
-    vec3 eR;
-    vec3 ePhi;
-    geodesicBasisAt(phi, eR0, ePhi0, eR, ePhi);
-
-    // Since U = Rs/r, dr/dphi divided by r is -U'/U = -Q/U
-    return normalize((-Q / max(U, 0.000001)) * eR + ePhi);
 }
 
 vec3 traceSchwarzschildGeodesic(vec3 origin, vec3 dir)
@@ -392,7 +398,7 @@ vec3 traceSchwarzschildGeodesic(vec3 origin, vec3 dir)
         return vec3(0.0);
     }
 
-    // Treating rays far away as being in flat space to skip integration
+    // Treating rays far away as being in flat space to skip integration.
     vec3 toBH = uBlackHolePos - origin;
     float tClosest = dot(toBH, dir);
     vec3 closestFlatPoint = origin + dir * max(tClosest, 0.0);
@@ -428,17 +434,50 @@ vec3 traceSchwarzschildGeodesic(vec3 origin, vec3 dir)
     vec3 previousPoint = origin;
     vec3 previousDir = dir;
 
+    float nearRadius = horizonRs * 3.0;
+    float farRadius = horizonRs * 18.0;
+
+    // The camera/object self-hit test and orbital-plane test are invariant
+    // across the whole geodesic. Cache their result as a bit mask instead of
+    // repeating them during every integration step.
+    int objectCount = min(max(uObjectCount, 0), MAX_LENSED_OBJECTS);
+    uint activeObjectMask = 0u;
+    vec3 orbitalPlaneNormal = normalize(cross(eR0, ePhi0));
+
+    for (int objectIndex = 0; objectIndex < MAX_LENSED_OBJECTS; ++objectIndex)
+    {
+        if (objectIndex >= objectCount)
+        {
+            break;
+        }
+
+        vec4 sphere = uObjectPosRadius[objectIndex];
+
+        // Every integrated point lies in the plane through the black hole
+        // spanned by eR0/ePhi0. A sphere wholly outside it cannot be hit.
+        float planeDistance =
+            abs(dot(sphere.xyz - uBlackHolePos, orbitalPlaneNormal));
+        float planeCullRadius = sphere.w + max(sphere.w, 1.0) * 0.000001;
+
+        bool outsideCameraObject =
+            length(origin - sphere.xyz) > sphere.w * 1.05;
+        bool intersectsOrbitalPlane = planeDistance <= planeCullRadius;
+
+        if (outsideCameraObject && intersectsOrbitalPlane)
+        {
+            activeObjectMask |= (1u << uint(objectIndex));
+        }
+    }
+
     for (int stepIndex = 0; stepIndex < GEODESIC_STEPS; ++stepIndex)
     {
         float currentR = curvatureRs / max(U, 0.000001);
 
         // Take smaller angular steps near the photon-sphere/horizon region.
-        float nearHole = 1.0 - smoothstep(horizonRs * 3.0, horizonRs * 18.0, currentR);
+        float nearHole = 1.0 - smoothstep(nearRadius, farRadius, currentR);
         float dPhi = mix(MAX_DPHI, MIN_DPHI, nearHole);
 
-        vec2 next = rk4SchwarzschildStep(vec2(U, Q), dPhi);
-        U = next.x;
-        Q = next.y;
+        rk4SchwarzschildStep(U, Q, dPhi);
         phi += dPhi;
 
         if (U <= 0.000001)
@@ -448,46 +487,59 @@ vec3 traceSchwarzschildGeodesic(vec3 origin, vec3 dir)
 
         float r = curvatureRs / U;
 
-        vec3 eR;
-        vec3 ePhi;
-        geodesicBasisAt(phi, eR0, ePhi0, eR, ePhi);
-
-        vec3 currentPoint = uBlackHolePos + eR * r;
-        vec3 currentDir = geodesicTangentDirection(phi, U, Q, eR0, ePhi0);
-
-        // Event horizon capture.
+        // Event horizon capture. Test before evaluating the orbital basis.
         if (r <= horizonRs)
         {
             return vec3(0.0);
         }
 
+        vec3 eR;
+        vec3 ePhi;
+        geodesicBasisAt(phi, eR0, ePhi0, eR, ePhi);
+
+        vec3 currentPoint = uBlackHolePos + eR * r;
+
         // Check whether the curved light path crossed any visible object.
-        for (int objectIndex = 0; objectIndex < MAX_LENSED_OBJECTS; ++objectIndex)
+        if (activeObjectMask != 0u)
         {
-            if (objectIndex >= uObjectCount)
+            vec3 segment = currentPoint - previousPoint;
+            float segmentLengthSq = dot(segment, segment);
+
+            for (int objectIndex = 0; objectIndex < MAX_LENSED_OBJECTS; ++objectIndex)
             {
-                break;
-            }
+                if (objectIndex >= objectCount)
+                {
+                    break;
+                }
 
-            vec3 center = uObjectPosRadius[objectIndex].xyz;
-            float radius = uObjectPosRadius[objectIndex].w;
+                uint objectBit = 1u << uint(objectIndex);
+                if ((activeObjectMask & objectBit) == 0u)
+                {
+                    continue;
+                }
 
-            if (length(origin - center) <= radius * 1.05)
-            {
-                continue;
-            }
+                vec4 sphere = uObjectPosRadius[objectIndex];
+                float hitT = segmentSphereHitT(
+                    previousPoint,
+                    segment,
+                    segmentLengthSq,
+                    sphere.xyz,
+                    sphere.w);
 
-            float hitT;
-            vec3 hitPoint;
-
-            if (segmentSphereHit(previousPoint, currentPoint, center, radius, hitT, hitPoint))
-            {
-                vec3 segmentDir = normalize(currentPoint - previousPoint);
-                return shadeLensedObject(objectIndex, hitPoint, segmentDir);
+                if (hitT >= 0.0)
+                {
+                    vec3 hitPoint = previousPoint + hitT * segment;
+                    vec3 segmentDir = segment * inversesqrt(segmentLengthSq);
+                    return shadeLensedObject(objectIndex, hitPoint, segmentDir);
+                }
             }
         }
 
-        // Escaped far from the black hole while moving outward
+        // Reuse the already-evaluated basis instead of recomputing sin/cos.
+        vec3 currentDir =
+            normalize((-Q / max(U, 0.000001)) * eR + ePhi);
+
+        // Escaped far from the black hole while moving outward.
         if (r > FAR_TRACE_DISTANCE && Q < 0.0)
         {
             return starField(currentDir);
@@ -702,9 +754,6 @@ Sphere* findActiveBlackHole(const std::vector<Sphere*>& spheres) {
 
 
 void mouse_callback(GLFWwindow* window, double xpos, double ypos) {
-    if (escape == 1) {
-        return;
-    }
     if (firstMouse) {
         lastX = xpos;
         lastY = ypos;
@@ -744,6 +793,7 @@ const double eps_sq = 1e-18;
 const double speedFactor = 10.0;
 //double dt = static_cast<double>(deltaTime*speedFactor)/(365.25 *24.0*3600.0);
 const double dt = speedFactor / 365.25 / 24.0;
+
 
 void Accelerate(std::vector<Sphere*>& Spheres) {
     //std::vector<glm::dvec3> base_acc(Spheres.size(), glm::dvec3(0.0));
@@ -1412,7 +1462,7 @@ int main() {
             Spheres[i]->position = x0[i]+(dt / 6.0)*(k1_x[i]+2.0*k2_x[i]+2.0*k3_x[i]+k4_x[i]);
             Spheres[i]->velocity = v0[i]+ (dt / 6.0) *(k1_v[i]+2.0*k2_v[i]+2.0*k3_v[i]+k4_v[i]);
         }
-        
+
         static bool mouseCaptured = true;
 
         if (escape == 1 && mouseCaptured) {
